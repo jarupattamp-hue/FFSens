@@ -1,0 +1,107 @@
+package com.example.ffsens
+
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.widget.*
+import rikka.shizuku.Shizuku
+
+class MainActivity : Activity() {
+    private val FF = "com.dts.freefireth"
+    private val FFMAX = "com.dts.freefiremax"
+    private var game = FF
+    private var speed = 0
+    private lateinit var status: TextView
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    private fun shizukuReady(): Boolean {
+        if (!Shizuku.pingBinder()) { toast("ยังไม่ได้เปิด Shizuku"); return false }
+        if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+            Shizuku.requestPermission(100); return false
+        }
+        return true
+    }
+
+    // ปรับความไว: ช่วงที่ระบบรองรับคือ -7..7
+    private fun applySpeed() {
+        if (!shizukuReady()) return
+        Thread {
+            try {
+                @Suppress("DEPRECATION")
+                val p = Shizuku.newProcess(
+                    arrayOf("settings", "put", "system", "pointer_speed", speed.toString()),
+                    null, null)
+                p.waitFor()
+                runOnUiThread { toast("ตั้งค่า pointer_speed = $speed แล้ว") }
+            } catch (e: Exception) {
+                runOnUiThread { toast("ผิดพลาด: ${e.message}") }
+            }
+        }.start()
+    }
+
+    private fun toggleCrosshair() {
+        if (!Settings.canDrawOverlays(this)) {
+            startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")))
+            return
+        }
+        val i = Intent(this, CrosshairService::class.java)
+        if (CrosshairService.running) stopService(i) else startForegroundService(i)
+    }
+
+    private fun launchGame() {
+        val i = packageManager.getLaunchIntentForPackage(game)
+        if (i == null) { toast("ไม่พบเกมนี้ในเครื่อง"); return }
+        applySpeed()
+        if (!CrosshairService.running && Settings.canDrawOverlays(this)) toggleCrosshair()
+        startActivity(i)
+    }
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        val d = resources.displayMetrics.density
+        val pad = (16 * d).toInt()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+        }
+
+        col.addView(TextView(this).apply { text = "เลือกเกม"; textSize = 18f })
+        val rg = RadioGroup(this)
+        val r1 = RadioButton(this).apply { text = "Free Fire"; id = 1; isChecked = true }
+        val r2 = RadioButton(this).apply { text = "Free Fire Max"; id = 2 }
+        rg.addView(r1); rg.addView(r2)
+        rg.setOnCheckedChangeListener { _, id -> game = if (id == 1) FF else FFMAX }
+        col.addView(rg)
+
+        status = TextView(this).apply { text = "ความไว: 0"; textSize = 18f }
+        col.addView(status)
+        val sb = SeekBar(this).apply {
+            max = 14; progress = 7
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) {
+                    speed = p - 7; status.text = "ความไว: $speed (ช่วง -7 ถึง 7)"
+                }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        }
+        col.addView(sb)
+
+        fun btn(t: String, f: () -> Unit) = Button(this).apply {
+            text = t; setOnClickListener { f() }
+            layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        col.addView(btn("1) ขออนุญาต Shizuku") { shizukuReady() })
+        col.addView(btn("2) ใช้ค่าความไว") { applySpeed() })
+        col.addView(btn("3) เปิด/ปิดเป้าเล็ง") { toggleCrosshair() })
+        col.addView(btn("เปิดเกม (ใช้ความไว + เป้าเล็ง)") { launchGame() })
+
+        setContentView(ScrollView(this).apply { addView(col) })
+    }
+}
